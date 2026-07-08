@@ -539,6 +539,11 @@
 
     .field input:focus, .field select:focus { border-color: var(--accent); }
 
+    .field-check { flex-direction: row; align-items: center; gap: 8px; }
+    .field-check input { width: auto; }
+    .field-check label { font-weight: 400; cursor: pointer; }
+    .field-hint { font-size: 12px; color: var(--muted); margin: -8px 0 16px; }
+
     .modal-actions {
       display: flex;
       justify-content: flex-end;
@@ -615,8 +620,15 @@
         <input id="wt-name" type="text" placeholder="hotel-page" autocomplete="off" />
       </div>
       <div class="field">
-        <label for="wt-branch">Branch name</label>
+        <label for="wt-branch" id="wt-branch-label">Branch name</label>
         <input id="wt-branch" type="text" placeholder="feat/hotel-page" autocomplete="off" />
+      </div>
+      <div class="field field-check">
+        <input id="wt-remote" type="checkbox" />
+        <label for="wt-remote">Check out an existing branch from origin</label>
+      </div>
+      <div class="field-hint" id="wt-remote-hint" style="display:none">
+        The branch is fetched from <code>origin</code> and checked out — use this to pull down a peer review.
       </div>
     </div>
     <div class="error-msg" id="modal-error"></div>
@@ -915,9 +927,19 @@
     if (first) first.focus();
   }
 
+  function updateRemoteMode() {
+    const remote = document.getElementById('wt-remote').checked;
+    document.getElementById('wt-remote-hint').style.display = remote ? '' : 'none';
+    document.getElementById('wt-branch-label').textContent = remote ? 'Origin branch name' : 'Branch name';
+    document.getElementById('wt-branch').placeholder = remote ? 'review/12345' : 'feat/hotel-page';
+  }
+
   window.openCreateModal = function() {
     document.getElementById('wt-name').value = '';
     document.getElementById('wt-branch').value = '';
+    document.getElementById('wt-branch').dataset.touched = '';
+    document.getElementById('wt-remote').checked = false;
+    updateRemoteMode();
     document.getElementById('modal-error').textContent = '';
     populateTypeSelect();
     document.getElementById('wt-type').value = '';
@@ -927,6 +949,7 @@
   };
 
   document.getElementById('wt-type').addEventListener('change', renderTemplateFields);
+  document.getElementById('wt-remote').addEventListener('change', updateRemoteMode);
 
   window.closeModal = function() {
     document.getElementById('modal-backdrop').classList.add('hidden');
@@ -954,9 +977,11 @@
     } else {
       const name = document.getElementById('wt-name').value.trim();
       const branch = document.getElementById('wt-branch').value.trim();
+      const remote = document.getElementById('wt-remote').checked;
       if (!name) { errEl.textContent = 'Worktree name is required.'; return; }
-      if (!branch) { errEl.textContent = 'Branch name is required.'; return; }
+      if (!branch) { errEl.textContent = (remote ? 'Origin branch name' : 'Branch name') + ' is required.'; return; }
       payload = { name, branch };
+      if (remote) payload.remote = 'origin';
     }
 
     try {
@@ -978,8 +1003,11 @@
     }
   });
 
-  // Auto-fill branch from name
+  // Auto-fill branch from name (blank mode only — in remote mode the branch is
+  // a real ref the user must type, and the name is derived from it instead).
   document.getElementById('wt-name').addEventListener('input', (e) => {
+    e.target.dataset.touched = e.target.value ? '1' : '';
+    if (document.getElementById('wt-remote').checked) return;
     const branchInput = document.getElementById('wt-branch');
     if (!branchInput.dataset.touched) {
       branchInput.value = 'feat/' + e.target.value.toLowerCase().replace(/\s+/g, '-');
@@ -988,6 +1016,13 @@
 
   document.getElementById('wt-branch').addEventListener('input', (e) => {
     e.target.dataset.touched = e.target.value ? '1' : '';
+    if (!document.getElementById('wt-remote').checked) return;
+    const nameInput = document.getElementById('wt-name');
+    if (!nameInput.dataset.touched) {
+      // Derive a worktree name from the branch's last path segment.
+      const seg = e.target.value.split('/').pop() || '';
+      nameInput.value = seg.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    }
   });
 
   // ── Notifications ─────────────────────────────────────────────────────────────

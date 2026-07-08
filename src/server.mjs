@@ -425,6 +425,8 @@ function handleGetWorktrees(req, res, config) {
 }
 
 const VAR_PATTERN = /^[A-Za-z0-9._/-]+$/;
+// Remote names are conservative: a git remote is a simple identifier.
+const REMOTE_PATTERN = /^[A-Za-z0-9._-]+$/;
 
 // Replace {key} tokens in a string with sanitized variable values.
 function interpolate(template, vars) {
@@ -456,7 +458,7 @@ function writeTemplateFiles(worktreePath, prompt) {
 }
 
 function handleCreateWorktree(req, res, config) {
-  readBody(req).then(({ name, branch, template, vars }) => {
+  readBody(req).then(({ name, branch, template, vars, remote }) => {
     let prompt = null;
 
     if (template) {
@@ -474,12 +476,24 @@ function handleCreateWorktree(req, res, config) {
       name = interpolate(def.name, vars);
       branch = interpolate(def.branch, vars);
       prompt = interpolate(def.prompt, vars);
+      // A template can declare that its branch lives on a remote (e.g. a peer
+      // review pushed to origin) so it is fetched and checked out rather than
+      // created fresh from HEAD.
+      if (def.remote) remote = interpolate(def.remote, vars);
     }
 
     if (!name || !branch) return json(res, { error: 'name and branch required' }, 400);
+
+    remote = remote ? String(remote).trim() : '';
+    if (remote && !REMOTE_PATTERN.test(remote)) {
+      return json(res, { error: `invalid remote name '${remote}'` }, 400);
+    }
+
     const script = path.join(__dirname, 'worktree-add.sh');
     const worktreesPath = path.resolve(config.cwd, config.worktrees);
-    execFile('bash', [script, name, branch, worktreesPath], { cwd: config.cwd }, (err, stdout, stderr) => {
+    const args = [script, name, branch, worktreesPath];
+    if (remote) args.push(remote);
+    execFile('bash', args, { cwd: config.cwd }, (err, stdout, stderr) => {
       if (err) return json(res, { error: stderr.trim() || err.message }, 500);
       const worktreePath = path.join(worktreesPath, name);
       if (prompt) {
