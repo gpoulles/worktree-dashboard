@@ -175,10 +175,20 @@
       overflow: hidden;
       display: flex;
       flex-direction: column;
-      transition: border-color 0.2s;
+      transition: border-color 0.2s, opacity 0.28s ease, transform 0.28s ease;
     }
 
     .card:hover { border-color: #58a6ff44; }
+
+    /* Card entering (create) — fades/rises into place once, on mount. */
+    .card-entering { opacity: 0; transform: translateY(8px) scale(0.98); }
+
+    /* Card exiting (removed) — slides out before it leaves the DOM. */
+    .card-exiting { opacity: 0; transform: scale(0.96); pointer-events: none; }
+
+    /* Card mid-removal — dimmed while the request is in flight. */
+    .card-removing { opacity: 0.65; }
+    .card-removing .card-body, .card-removing .run-row { pointer-events: none; }
 
     .card-top-border {
       height: 3px;
@@ -426,7 +436,34 @@
       width: 100%;
     }
 
-    .confirm-remove span { flex: 1; }
+    .confirm-remove > span { flex: 1; }
+
+    .confirm-remove.removing { color: var(--text); }
+    .confirm-remove.error-state { flex-wrap: wrap; }
+
+    .confirm-remove .spinner {
+      flex: 0 0 auto;
+      width: 13px;
+      height: 13px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .confirm-remove .remove-error {
+      flex: 1 1 100%;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--red);
+      margin-bottom: 4px;
+    }
+
+    .btn:disabled { opacity: 0.55; cursor: default; }
+    .btn:disabled:hover { background: var(--surface); border-color: var(--border); }
 
     /* ── Run / dev-server row ────────────────────────────────── */
     .run-row {
@@ -662,6 +699,16 @@
   // ── SSE ──────────────────────────────────────────────────────────────────────
   let prevStatuses = {};
 
+  // Live card elements keyed by worktree name, reconciled across SSE ticks so
+  // in-flight UI state (confirm prompt, loading spinner, errors) and enter/exit
+  // transitions survive re-renders instead of being wiped by a full rebuild.
+  const cardEls = new Map();          // name → card element currently in the grid
+  const exiting = new Set();          // names animating out (orphan nodes)
+  const confirmingRemoval = new Set(); // names showing the "Remove?" confirm prompt
+  const pendingRemoval = new Set();    // names with a remove request in flight
+  const removeErrors = new Map();      // name → last remove error message
+  let lastData = [];                   // most recent worktree payload (for refreshCard)
+
   function connect() {
     const es = new EventSource('/events');
     es.addEventListener('worktrees', (e) => {
@@ -700,6 +747,8 @@
   };
 
   function renderDashboard(worktrees) {
+    lastData = worktrees;
+
     // Check for newly waiting worktrees and send notifications
     for (const wt of worktrees) {
       if (wt.status === 'waiting' && prevStatuses[wt.name] && prevStatuses[wt.name] !== 'waiting') {
@@ -717,17 +766,44 @@
     document.getElementById('s-waiting').textContent = counts.waiting;
     document.getElementById('s-idle').textContent = counts.idle;
 
-    // Cards
+    // Cards — reconcile by name instead of tearing the grid down each tick.
     const grid = document.getElementById('grid');
-    grid.innerHTML = '';
+    const newNames = new Set(worktrees.map(w => w.name));
 
-    if (worktrees.length === 0) {
-      grid.innerHTML = '<div class="empty-state"><h2>No worktrees found</h2><p>Create a worktree with the button above.</p></div>';
-      return;
+    // A worktree we were removing has dropped out of the data → the remove
+    // succeeded (or it vanished): animate the card out gracefully.
+    for (const name of [...pendingRemoval]) {
+      if (!newNames.has(name)) { pendingRemoval.delete(name); animateOut(name); }
+    }
+    // Cards gone for any other reason (removed from another tab / the CLI).
+    for (const [name, el] of [...cardEls]) {
+      if (!newNames.has(name)) { cardEls.delete(name); el.remove(); }
     }
 
-    for (const wt of worktrees) {
-      grid.appendChild(buildCard(wt));
+    const empty = grid.querySelector('.empty-state');
+    if (worktrees.length === 0) {
+      if (exiting.size === 0 && !grid.querySelector('.card') && !empty) {
+        grid.innerHTML = '<div class="empty-state"><h2>No worktrees found</h2><p>Create a worktree with the button above.</p></div>';
+      }
+      return;
+    }
+    if (empty) empty.remove();
+
+    // Upsert each card, then place it in the right order with minimal DOM
+    // moves so untouched cards don't flicker or lose focus/hover.
+    const ordered = worktrees.map(wt => {
+      let el = cardEls.get(wt.name);
+      if (el) updateCard(el, wt);
+      else { el = buildCard(wt); cardEls.set(wt.name, el); }
+      return el;
+    });
+    let node = grid.firstElementChild;
+    for (const want of ordered) {
+      while (node && node !== want && node.classList.contains('card-exiting')) {
+        node = node.nextElementSibling;
+      }
+      if (node === want) node = node.nextElementSibling;
+      else grid.insertBefore(want, node);
     }
   }
 
@@ -766,14 +842,104 @@
     `;
   }
 
-  function buildCard(wt) {
+  // Footer contents depend on the remove state machine (default → confirm →
+  // removing → error). Driving it from persistent sets means an SSE re-render
+  // can't wipe an in-progress interaction.
+  function buildFooter(wt) {
+    const name = wt.name;
+
+    if (pendingRemoval.has(name)) {
+      return `
+        <div class="confirm-remove removing" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Removing <strong>${esc(name)}</strong>…</span>
+        </div>`;
+    }
+
+    if (removeErrors.has(name)) {
+      return `
+        <div class="confirm-remove error-state">
+          <span class="remove-error">⚠ ${esc(removeErrors.get(name))}</span>
+          <button class="btn btn-sm" onclick="dismissRemoveError('${esc(name)}')">Dismiss</button>
+          <button class="btn btn-sm btn-danger" onclick="doRemove('${esc(name)}')">Retry</button>
+        </div>`;
+    }
+
+    if (confirmingRemoval.has(name)) {
+      return `
+        <div class="confirm-remove">
+          <span>Remove <strong>${esc(name)}</strong>?</span>
+          <button class="btn btn-sm" onclick="cancelRemove('${esc(name)}')">Cancel</button>
+          <button class="btn btn-sm btn-danger" onclick="doRemove('${esc(name)}')">Remove</button>
+        </div>`;
+    }
+
+    return `
+      <button class="btn btn-sm" onclick="openWorktree('${esc(wt.path)}')">Open in VS Code</button>
+      ${wt.isMain ? '' : `<button class="btn btn-sm btn-danger" onclick="confirmRemove('${esc(name)}')">Remove</button>`}
+    `;
+  }
+
+  function cardClass(wt) {
     const statusKey = (wt.status || 'no session').replace(/\s+/g, '-');
+    return `card status-${statusKey}` + (pendingRemoval.has(wt.name) ? ' card-removing' : '');
+  }
+
+  // Signature of everything that affects a card's rendering — lets updateCard
+  // skip the innerHTML rewrite (and the flicker/focus loss it causes) when
+  // nothing has actually changed between ticks.
+  function cardSig(wt) {
+    return JSON.stringify(wt)
+      + (confirmingRemoval.has(wt.name) ? '|c' : '')
+      + (pendingRemoval.has(wt.name) ? '|r' : '')
+      + (removeErrors.has(wt.name) ? '|e' + removeErrors.get(wt.name) : '');
+  }
+
+  function updateCard(el, wt, force) {
+    const sig = cardSig(wt);
+    if (!force && el._sig === sig) return;
+    el._sig = sig;
+    el.className = cardClass(wt);
+    el.innerHTML = cardInner(wt);
+  }
+
+  function buildCard(wt) {
+    const el = document.createElement('div');
+    el.dataset.name = wt.name;
+    updateCard(el, wt, true);
+    // Play the entrance transition once: mount hidden, then release next frame.
+    el.classList.add('card-entering');
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('card-entering')));
+    return el;
+  }
+
+  // Slide a card out, then drop it from the DOM once the transition ends.
+  function animateOut(name) {
+    const el = cardEls.get(name);
+    if (!el) return;
+    cardEls.delete(name);
+    exiting.add(name);
+    el.classList.add('card-exiting');
+    const done = () => {
+      if (!exiting.has(name)) return;
+      exiting.delete(name);
+      el.remove();
+      if (lastData.length === 0) renderDashboard(lastData); // may reveal empty state
+    };
+    el.addEventListener('transitionend', done, { once: true });
+    setTimeout(done, 450); // fallback if transitionend doesn't fire
+  }
+
+  // Re-render a single card in place (after a local state change).
+  function refreshCard(name) {
+    const el = cardEls.get(name);
+    const wt = lastData.find(w => w.name === name);
+    if (el && wt) updateCard(el, wt, true);
+  }
+
+  function cardInner(wt) {
     const badgeKey = wt.status === 'no session' ? 'no-session' : (wt.status || 'idle');
     const label = statusLabels[wt.status] || wt.status;
-
-    const card = document.createElement('div');
-    card.className = `card status-${statusKey}`;
-    card.dataset.name = wt.name;
 
     const changedPills = (wt.changedFiles || [])
       .map(f => `<span class="file-pill" title="${esc(f)}">${esc(f.split('/').pop())}</span>`)
@@ -806,7 +972,7 @@
       ? `<a class="file-link" href="#" onclick="openFile(event,'${esc(wt.lastFile)}',${wt.lastLine||'null'})" title="${esc(wt.lastFile)}">${esc(wt.lastFile.split('/').pop())}${wt.lastLine ? ':' + wt.lastLine : ''}</a>`
       : '<span style="color:var(--muted)">—</span>';
 
-    card.innerHTML = `
+    return `
       <div class="card-top-border"></div>
       <div class="card-body">
         <div class="card-header">
@@ -831,12 +997,8 @@
         ${commitRows ? `<div class="card-meta-item" style="gap:6px"><span class="section-label">Commits</span></div><div class="commits">${commitRows}</div>` : ''}
       </div>
       ${buildRunRow(wt)}
-      <div class="card-footer" id="footer-${esc(wt.name)}">
-        <button class="btn btn-sm" onclick="openWorktree('${esc(wt.path)}')">Open in VS Code</button>
-        ${wt.isMain ? '' : `<button class="btn btn-sm btn-danger" onclick="confirmRemove('${esc(wt.name)}')">Remove</button>`}
-      </div>
+      <div class="card-footer" id="footer-${esc(wt.name)}">${buildFooter(wt)}</div>
     `;
-    return card;
   }
 
   // ── Actions ──────────────────────────────────────────────────────────────────
@@ -861,35 +1023,45 @@
     post('/api/worktree/stop', { name }).catch(e => alert('Stop failed: ' + e.message));
   };
 
+  // Remove flow: confirm → (loading) → success (slide out) or error (inline retry).
+  // Each step just mutates the persistent state sets and re-renders the one card,
+  // so background SSE ticks never clobber an interaction that's underway.
+
   window.confirmRemove = function(name) {
-    const footer = document.getElementById('footer-' + name);
-    if (!footer) return;
-    footer.innerHTML = `
-      <div class="confirm-remove">
-        <span>Remove <strong>${esc(name)}</strong>?</span>
-        <button class="btn btn-sm" onclick="cancelRemove('${esc(name)}')">Cancel</button>
-        <button class="btn btn-sm btn-danger" onclick="doRemove('${esc(name)}')">Remove</button>
-      </div>
-    `;
+    removeErrors.delete(name);
+    confirmingRemoval.add(name);
+    refreshCard(name);
   };
 
   window.cancelRemove = function(name) {
-    const footer = document.getElementById('footer-' + name);
-    if (!footer) return;
-    footer.innerHTML = `
-      <button class="btn btn-sm" onclick="openWorktree('${esc(getCardPath(name))}')">Open in VS Code</button>
-      <button class="btn btn-sm btn-danger" onclick="confirmRemove('${esc(name)}')">Remove</button>
-    `;
+    confirmingRemoval.delete(name);
+    refreshCard(name);
   };
 
-  window.doRemove = function(name) {
-    post('/api/worktree/remove', { name }).catch(e => alert('Remove failed: ' + e.message));
+  window.dismissRemoveError = function(name) {
+    removeErrors.delete(name);
+    refreshCard(name);
   };
 
-  function getCardPath(name) {
-    const card = document.querySelector(`.card[data-name="${CSS.escape(name)}"]`);
-    return card ? card.querySelector('.card-path')?.textContent ?? '' : '';
-  }
+  window.doRemove = async function(name) {
+    if (pendingRemoval.has(name)) return; // guard against double-clicks
+    confirmingRemoval.delete(name);
+    removeErrors.delete(name);
+    pendingRemoval.add(name);
+    refreshCard(name); // show the spinner immediately
+
+    try {
+      await post('/api/worktree/remove', { name });
+      // The worktree is gone server-side — slide the card out now rather than
+      // waiting up to 3s for the next SSE tick to notice.
+      pendingRemoval.delete(name);
+      animateOut(name);
+    } catch (e) {
+      pendingRemoval.delete(name);
+      removeErrors.set(name, e.message || 'Remove failed');
+      refreshCard(name);
+    }
+  };
 
   // ── Modal ─────────────────────────────────────────────────────────────────────
 
