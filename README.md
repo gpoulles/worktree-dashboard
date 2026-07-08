@@ -88,6 +88,15 @@ When `run` is configured, each worktree card gets a **Start** control. Starting 
 
 For an Angular worktree, the default command runs `ng serve --port 4201`, `4202`, … one per worktree. Frameworks that read the `PORT` env var (Next.js, Create React App) work with a simpler `"command": "npm run {script}"`.
 
+## Checking out an existing branch from origin
+
+By default the "New worktree" dialog creates a **new** branch. To instead pull down a
+branch that already exists on `origin` — for example to check out a peer review from
+Azure DevOps — tick **"Check out an existing branch from origin"** and enter the remote
+branch name (e.g. `review/12345`). The dashboard runs `git fetch origin <branch>` and
+checks it out into the new worktree, tracking the remote branch, rather than branching
+from your current `HEAD`.
+
 ## Worktree templates
 
 Templates let you turn a repetitive setup into a one-click flow: pick a **Type** in the
@@ -107,14 +116,18 @@ Add a `templates` array to your config:
       ],
       "name": "review-{id}",
       "branch": "review/{id}",
+      "remote": "origin",
       "prompt": "You are doing a peer review for Azure DevOps review #{id}.\nSummarize the changes on this branch, look for correctness, security, and style issues, and list anything that needs the author's attention."
     }
   ]
 }
 ```
 
-`{key}` placeholders in `name`, `branch`, and `prompt` are replaced with the values you
-type. On create, the dashboard writes two files into the new worktree:
+`{key}` placeholders in `name`, `branch`, `remote`, and `prompt` are replaced with the
+values you type. The optional `remote` field marks the template's `branch` as one that
+already exists on that remote, so it is fetched and checked out (as above) instead of
+created from `HEAD` — exactly what you want for a peer review. On create, the dashboard
+writes two files into the new worktree:
 
 - `CLAUDE_TASK.md` — the interpolated prompt.
 - `.vscode/tasks.json` — a `folderOpen` task that runs `claude` against that prompt.
