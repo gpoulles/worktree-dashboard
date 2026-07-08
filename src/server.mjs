@@ -409,6 +409,28 @@ function serveHTML(res, config) {
   res.end(html);
 }
 
+// Static assets are split out of dashboard.html and served from this dir. The
+// map is an explicit allowlist so request paths can't escape it.
+const STATIC_ASSETS = {
+  '/dashboard.css': 'text/css; charset=utf-8',
+  '/dashboard.js': 'text/javascript; charset=utf-8',
+};
+
+function serveStatic(res, pathname) {
+  const contentType = STATIC_ASSETS[pathname];
+  const filePath = path.join(__dirname, path.basename(pathname));
+  let body;
+  try {
+    body = fs.readFileSync(filePath);
+  } catch {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': contentType });
+  res.end(body);
+}
+
 function handleSSE(req, res) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -589,6 +611,7 @@ export function createServer(config) {
     const pathname = new URL(req.url, `http://localhost`).pathname;
 
     if (method === 'GET' && pathname === '/') return serveHTML(res, config);
+    if (method === 'GET' && STATIC_ASSETS[pathname]) return serveStatic(res, pathname);
     if (method === 'GET' && pathname === '/events') return handleSSE(req, res);
     if (method === 'GET' && pathname === '/api/worktrees') return handleGetWorktrees(req, res, config);
     if (method === 'POST' && pathname === '/api/worktree/create') return handleCreateWorktree(req, res, config);
