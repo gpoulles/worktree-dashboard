@@ -437,6 +437,7 @@
     populateTypeSelect();
     document.getElementById('wt-type').value = '';
     renderTemplateFields();
+    setCreateBusy(false);
     document.getElementById('modal-backdrop').classList.remove('hidden');
     document.getElementById('wt-name').focus();
   };
@@ -444,7 +445,23 @@
   document.getElementById('wt-type').addEventListener('change', renderTemplateFields);
   document.getElementById('wt-remote').addEventListener('change', updateRemoteMode);
 
+  // True while a create request is in flight — locks the modal (buttons, Enter,
+  // Escape, backdrop) so a slow `git worktree add` can't be double-submitted.
+  let creating = false;
+
+  function setCreateBusy(busy) {
+    creating = busy;
+    const submit = document.getElementById('modal-submit');
+    const cancel = document.getElementById('modal-cancel');
+    submit.disabled = busy;
+    cancel.disabled = busy;
+    submit.innerHTML = busy
+      ? '<span class="spinner" aria-hidden="true"></span>Creating…'
+      : 'Create →';
+  }
+
   window.closeModal = function() {
+    if (creating) return;
     document.getElementById('modal-backdrop').classList.add('hidden');
   };
 
@@ -453,6 +470,7 @@
   };
 
   window.submitCreate = async function() {
+    if (creating) return;
     const errEl = document.getElementById('modal-error');
     errEl.textContent = '';
 
@@ -477,13 +495,16 @@
       if (remote) payload.remote = 'origin';
     }
 
+    setCreateBusy(true);
     try {
       const result = await post('/api/worktree/create', payload);
+      setCreateBusy(false);
       closeModal();
       if (result.path) {
         post('/api/open', { path: result.path }).catch(console.error);
       }
     } catch (e) {
+      setCreateBusy(false);
       errEl.textContent = e.message;
     }
   };
