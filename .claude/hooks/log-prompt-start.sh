@@ -7,6 +7,9 @@
 #
 # Wired up in .claude/settings.json. Receives the payload as JSON on stdin:
 #   { prompt, cwd, session_id, transcript_path, hook_event_name }
+#
+# JSON parsing/emitting is delegated to log-hook.mjs (Node) so the hook needs
+# no jq — only Node, which ships with the package that installs these hooks.
 
 # Don't fire inside the Stop hook's headless summarizer call.
 [ "${WORKTREE_LOG_HOOK:-}" = "1" ] && exit 0
@@ -16,10 +19,12 @@ input=$(cat)
 # of this script's output to the void so we only ever touch the log file.
 exec >/dev/null 2>&1
 
-command -v jq >/dev/null 2>&1 || exit 0
+command -v node >/dev/null 2>&1 || exit 0
+hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+helper="$hook_dir/log-hook.mjs"
 
-prompt=$(printf '%s' "$input" | jq -r '.prompt // empty')
-cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
+prompt=$(printf '%s' "$input" | node "$helper" field prompt)
+cwd=$(printf '%s' "$input" | node "$helper" field cwd)
 [ -n "$prompt" ] || exit 0
 [ -n "$cwd" ] || cwd=$PWD
 
@@ -34,7 +39,6 @@ mkdir -p "$logdir"
 # Keep the stored prompt compact — the dashboard only needs a glanceable line.
 prompt=$(printf '%s' "$prompt" | tr '\n' ' ' | cut -c1-500)
 
-jq -nc --arg b "$branch" --arg p "$prompt" \
-  '{ts: (now * 1000 | floor), branch: $b, kind: "start", prompt: $p}' >> "$logdir/$safe.jsonl"
+node "$helper" start-line "$branch" "$prompt" >> "$logdir/$safe.jsonl"
 
 exit 0
