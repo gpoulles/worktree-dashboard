@@ -6,18 +6,24 @@
 #
 # Wired up in .claude/settings.json. Receives the hook payload as JSON on stdin:
 #   { transcript_path, cwd, session_id, hook_event_name, stop_hook_active }
+#
+# JSON parsing/emitting is delegated to log-hook.mjs (Node) so the hook needs no
+# jq — only Node, which ships with the package that installs these hooks. The
+# summary text itself is still produced by a headless `claude` call.
 
 # Guard: the summary itself is produced by a headless `claude` call, whose own
 # Stop hook would otherwise fire this script again — a fork bomb. Bail early when
 # we're already inside the summarizer.
 [ "${WORKTREE_LOG_HOOK:-}" = "1" ] && exit 0
 
-command -v jq >/dev/null 2>&1 || exit 0
+command -v node >/dev/null 2>&1 || exit 0
 command -v claude >/dev/null 2>&1 || exit 0
+hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+helper="$hook_dir/log-hook.mjs"
 
 input=$(cat)
-transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty')
-cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
+transcript=$(printf '%s' "$input" | node "$helper" field transcript_path)
+cwd=$(printf '%s' "$input" | node "$helper" field cwd)
 [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
 [ -n "$cwd" ] || cwd=$PWD
 
@@ -31,19 +37,9 @@ mkdir -p "$logdir"
 
 # Summarize + write asynchronously so we never add latency to the turn.
 (
-  # Files changed in the latest turn: tool_uses that come after the last *human*
-  # prompt (a user event whose content is text, not a tool_result).
-  files=$(jq -rs '
-    . as $all
-    | ([ range(0; ($all | length)) as $i
-         | select($all[$i].type == "user"
-                  and (($all[$i].message.content | type == "string")
-                       or (any($all[$i].message.content[]?; .type == "text")))) | $i ] | last) as $u
-    | [ $all[(($u // -1) + 1):][]
-        | select(.type == "assistant") | .message.content[]?
-        | select(.type == "tool_use" and (.name == "Write" or .name == "Edit" or .name == "NotebookEdit"))
-        | .input.file_path ] | unique
-  ' "$transcript" 2>/dev/null)
+  # Files changed in the latest turn (Write/Edit/NotebookEdit since the last
+  # human prompt) — see log-hook.mjs.
+  files=$(node "$helper" changed-files "$transcript" 2>/dev/null)
   case "$files" in "" | null) files='[]' ;; esac
 
   instr='Below is the tail of a Claude Code session transcript in JSONL. In ONE concise sentence (max ~20 words), summarize what the user most recently asked for and what was done in response. Reply with ONLY that sentence — no preamble, no quotes.'
@@ -59,8 +55,7 @@ mkdir -p "$logdir"
     | tr '\n' ' ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   [ -n "$summary" ] || summary='(summary unavailable)'
 
-  jq -nc --arg b "$branch" --arg s "$summary" --argjson f "$files" \
-    '{ts: (now * 1000 | floor), branch: $b, kind: "done", summary: $s, files: $f}' >> "$logdir/$safe.jsonl"
+  node "$helper" done-line "$branch" "$summary" "$files" >> "$logdir/$safe.jsonl"
 ) >/dev/null 2>&1 &
 
 exit 0
