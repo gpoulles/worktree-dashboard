@@ -278,13 +278,19 @@
     const lpFiles = lp && Array.isArray(lp.files) && lp.files.length
       ? lp.files.map(f => `<span class="file-pill" title="${esc(f)}">${esc(f.split('/').pop())}</span>`).join('')
       : '';
-    const lastPromptHtml = lp && lp.text
+    // Show the actual prompt as the headline. Fall back to the summary for older
+    // logs that predate paired prompts. When both exist (a finished turn), the
+    // summary appears as a secondary "what was done" line beneath the prompt.
+    const lpText = lp ? (lp.prompt || lp.summary) : null;
+    const lpSummary = lp && lp.prompt && lp.summary ? lp.summary : null;
+    const lastPromptHtml = lp && lpText
       ? `<div class="last-prompt${lp.working ? ' last-prompt-active' : ''}">
           <div class="last-prompt-head">
             <span class="section-label last-prompt-label">${lp.working ? 'Working on' : 'Last prompt'}</span>
             ${lp.at ? `<span class="last-prompt-at">${esc(lp.at)}</span>` : ''}
           </div>
-          <div class="last-prompt-summary">${esc(lp.text)}</div>
+          <div class="last-prompt-summary">${esc(lpText)}</div>
+          ${lpSummary ? `<div class="last-prompt-note"><span class="last-prompt-note-label">Summary</span>${esc(lpSummary)}</div>` : ''}
           ${lpFiles ? `<div class="changed-files">${lpFiles}</div>` : ''}
         </div>`
       : '';

@@ -333,20 +333,36 @@ function readWorktreeLog(mainPath, branch) {
   try {
     const lines = fs.readFileSync(file, 'utf8').split('\n').filter(l => l.trim());
     if (lines.length === 0) return null;
-    const last = JSON.parse(lines[lines.length - 1]);
+    const entries = [];
+    for (const line of lines) {
+      try { entries.push(JSON.parse(line)); } catch {}
+    }
+    if (entries.length === 0) return null;
+    const last = entries[entries.length - 1];
+    // The prompt the user actually typed lives on the latest "start" entry; the
+    // Stop hook's later "done" entry carries an AI summary + changed files for
+    // that same turn. Always surface the real prompt, and add the summary once
+    // the turn has finished — so a completed turn shows what was asked AND what
+    // was done, not just the summary.
+    let lastPrompt = null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].kind === 'start') { lastPrompt = entries[i].prompt ?? null; break; }
+    }
     // A "start" entry with no following "done" means the turn is still in flight
-    // → show it as the current task. Otherwise show the completed summary.
+    // → show it as the current task. Otherwise show the completed summary too.
     if (last.kind === 'start') {
       return {
         working: true,
-        text: last.prompt ?? null,
+        prompt: lastPrompt,
+        summary: null,
         files: [],
         at: last.ts ? formatRelativeTime(last.ts) : null,
       };
     }
     return {
       working: false,
-      text: last.summary ?? null,
+      prompt: lastPrompt,
+      summary: last.summary ?? null,
       files: Array.isArray(last.files) ? last.files : [],
       at: last.ts ? formatRelativeTime(last.ts) : null,
     };
