@@ -446,10 +446,8 @@
     let u;
     try { u = new URL(url); } catch { return null; }
     if (u.protocol !== 'https:') return null;
-    const host = u.hostname.toLowerCase();
-    if (host !== 'dev.azure.com' && !host.endsWith('.visualstudio.com')) return null;
-    const segs = u.pathname.split('/').filter(Boolean);
-    const rest = host === 'dev.azure.com' ? segs.slice(1) : segs;
+    if (u.hostname.toLowerCase() !== 'dev.azure.com') return null;
+    const rest = u.pathname.split('/').filter(Boolean).slice(1);
     const pr = rest.indexOf('pullrequest');
     if (pr !== -1 && /^\d+$/.test(rest[pr + 1] || '')) return { type: 'pullrequest', id: rest[pr + 1] };
     const wi = rest.indexOf('_workitems');

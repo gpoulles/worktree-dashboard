@@ -473,23 +473,19 @@ function safeAzureSeg(seg) {
 }
 
 // Parse a copied Azure DevOps URL into { type, id, url, org, project, repo }.
-// Only https links on dev.azure.com / *.visualstudio.com are accepted; anything
-// else returns null so the link is dropped (the worktree is still created).
+// Only https links on dev.azure.com are accepted; anything else returns null so
+// the link is dropped (the worktree is still created).
 //   PR:        dev.azure.com/{org}/{project}/_git/{repo}/pullrequest/{id}
 //   Work item: dev.azure.com/{org}/{project}/_workitems/edit/{id}
-// The visualstudio.com host carries {org} as its subdomain and omits it from the path.
 function parseAzureLink(rawUrl) {
   let u;
   try { u = new URL(String(rawUrl)); } catch { return null; }
   if (u.protocol !== 'https:') return null;
-  const host = u.hostname.toLowerCase();
-  const isDevAzure = host === 'dev.azure.com';
-  const isVsts = host.endsWith('.visualstudio.com');
-  if (!isDevAzure && !isVsts) return null;
+  if (u.hostname.toLowerCase() !== 'dev.azure.com') return null;
 
   const segs = u.pathname.split('/').filter(Boolean);
-  const org = isDevAzure ? segs[0] : host.split('.')[0];
-  const rest = isDevAzure ? segs.slice(1) : segs;
+  const org = segs[0];
+  const rest = segs.slice(1);
 
   const base = { url: u.toString(), org: safeAzureSeg(org), project: null, repo: null };
 

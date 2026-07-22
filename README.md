@@ -126,7 +126,7 @@ for a PR, resolve the branch) using **your Azure DevOps Claude skill** — a
 [skill](https://docs.anthropic.com/en/docs/claude-code/skills) in your project that knows
 how to talk to Azure (for example one that reads a PAT from `~/.secrets`). The dashboard
 itself holds no Azure credentials and makes no Azure calls. Only `https` links on
-`dev.azure.com` / `*.visualstudio.com` are accepted; anything else is ignored and the
+`dev.azure.com` are accepted; anything else is ignored and the
 worktree is still created.
 
 ## Worktree templates
