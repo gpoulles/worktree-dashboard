@@ -258,6 +258,20 @@
     if (el && wt) updateCard(el, wt, true);
   }
 
+  const AZURE_ICON = { pullrequest: '🔀', workitem: '🐛', link: '🔗' };
+
+  // A clickable pill showing the attached Azure work item / PR, so worktrees are
+  // easy to tell apart at a glance. Opens the ADO link in a new tab.
+  function azurePill(a) {
+    const icon = AZURE_ICON[a.type] || AZURE_ICON.link;
+    const kind = a.type === 'pullrequest' ? 'PR' : a.type === 'workitem' ? 'WI' : '';
+    const parts = [];
+    if (kind && a.id) parts.push(`${kind} #${a.id}`);
+    if (a.title) parts.push(a.title);
+    const text = parts.join(' · ') || 'Azure link';
+    return `<div><a class="azure-pill" href="${esc(a.url)}" target="_blank" rel="noopener" title="${esc(a.url)}">${icon} ${esc(text)}</a></div>`;
+  }
+
   function cardInner(wt) {
     const badgeKey = wt.status === 'no session' ? 'no-session' : (wt.status || 'idle');
     const label = statusLabels[wt.status] || wt.status;
@@ -301,6 +315,7 @@
           <span class="status-badge badge-${badgeKey}">${esc(label)}</span>
         </div>
         ${wt.branch ? `<div><span class="branch-pill">${esc(wt.branch)}</span></div>` : ''}
+        ${wt.azure ? azurePill(wt.azure) : ''}
         ${lastPromptHtml}
         <div class="card-path">${esc(wt.path)}</div>
         <div class="card-meta">
@@ -420,6 +435,95 @@
     if (first) first.focus();
   }
 
+  // Attached Azure link for the create modal: { url, title, type, id, recognized }.
+  // `recognized` mirrors the server's acceptance rule (https + an ADO host); only
+  // recognized links are sent on submit.
+  let azureLink = null;
+
+  // Client-side mirror of the server's parseAzureLink — just enough to drive the
+  // preview and name auto-fill. The server re-validates authoritatively.
+  function parseAzure(url) {
+    let u;
+    try { u = new URL(url); } catch { return null; }
+    if (u.protocol !== 'https:') return null;
+    if (u.hostname.toLowerCase() !== 'dev.azure.com') return null;
+    const rest = u.pathname.split('/').filter(Boolean).slice(1);
+    const pr = rest.indexOf('pullrequest');
+    if (pr !== -1 && /^\d+$/.test(rest[pr + 1] || '')) return { type: 'pullrequest', id: rest[pr + 1] };
+    const wi = rest.indexOf('_workitems');
+    if (wi !== -1 && /^\d+$/.test(rest[wi + 2] || '')) return { type: 'workitem', id: rest[wi + 2] };
+    return { type: 'link', id: null };
+  }
+
+  function setAzure(url, title) {
+    if (!url) { azureLink = null; renderAzurePreview(); return; }
+    const parsed = parseAzure(url);
+    azureLink = {
+      url,
+      title: title || null,
+      type: parsed ? parsed.type : null,
+      id: parsed ? parsed.id : null,
+      recognized: !!parsed,
+    };
+    renderAzurePreview();
+    if (parsed && parsed.id) {
+      const prefix = parsed.type === 'pullrequest' ? 'pr-' : parsed.type === 'workitem' ? 'wi-' : '';
+      if (prefix) autofillName(prefix + parsed.id);
+    }
+  }
+
+  // Fill the (untouched) name field and derive the branch from it, mirroring the
+  // name→branch auto-fill used when typing a name.
+  function autofillName(value) {
+    const nameInput = document.getElementById('wt-name');
+    if (nameInput.dataset.touched) return;
+    nameInput.value = value;
+    const branchInput = document.getElementById('wt-branch');
+    if (!document.getElementById('wt-remote').checked && !branchInput.dataset.touched) {
+      branchInput.value = 'feat/' + value.toLowerCase().replace(/\s+/g, '-');
+    }
+  }
+
+  function renderAzurePreview() {
+    const el = document.getElementById('wt-azure-preview');
+    if (!azureLink) { el.style.display = 'none'; el.innerHTML = ''; el.classList.remove('azure-preview-warn'); return; }
+    el.style.display = '';
+    if (!azureLink.recognized) {
+      el.classList.add('azure-preview-warn');
+      el.textContent = '⚠ Not an Azure DevOps link — it won’t be attached.';
+      return;
+    }
+    el.classList.remove('azure-preview-warn');
+    const icon = AZURE_ICON[azureLink.type] || AZURE_ICON.link;
+    const label = azureLink.id
+      ? `${azureLink.type === 'pullrequest' ? 'PR' : 'Work item'} #${azureLink.id}`
+      : 'Azure link';
+    const title = azureLink.title ? ` — ${azureLink.title}` : '';
+    el.textContent = `${icon} ${label}${title}`;
+  }
+
+  // Smart paste: a link copied from ADO/Teams carries both the display title and
+  // the URL in the HTML clipboard flavor. Pull the first anchor's text + href;
+  // fall back to the plain-text URL.
+  const azureInputEl = document.getElementById('wt-azure');
+  azureInputEl.addEventListener('paste', (e) => {
+    const html = e.clipboardData && e.clipboardData.getData('text/html');
+    const text = e.clipboardData && e.clipboardData.getData('text/plain');
+    let url = null, title = null;
+    if (html) {
+      try {
+        const a = new DOMParser().parseFromString(html, 'text/html').querySelector('a[href]');
+        if (a) { url = a.getAttribute('href'); title = a.textContent.trim() || null; }
+      } catch {}
+    }
+    if (!url && text) url = text.trim();
+    if (!url) return;
+    e.preventDefault();
+    azureInputEl.value = url;
+    setAzure(url, title);
+  });
+  azureInputEl.addEventListener('input', () => setAzure(azureInputEl.value.trim(), null));
+
   function updateRemoteMode() {
     const remote = document.getElementById('wt-remote').checked;
     document.getElementById('wt-remote-hint').style.display = remote ? '' : 'none';
@@ -433,6 +537,9 @@
     document.getElementById('wt-branch').dataset.touched = '';
     document.getElementById('wt-remote').checked = false;
     updateRemoteMode();
+    document.getElementById('wt-azure').value = '';
+    azureLink = null;
+    renderAzurePreview();
     document.getElementById('modal-error').textContent = '';
     populateTypeSelect();
     document.getElementById('wt-type').value = '';
@@ -493,6 +600,11 @@
       if (!branch) { errEl.textContent = (remote ? 'Origin branch name' : 'Branch name') + ' is required.'; return; }
       payload = { name, branch };
       if (remote) payload.remote = 'origin';
+    }
+
+    // Attach the Azure link (if a recognized one was pasted) to either flow.
+    if (azureLink && azureLink.recognized) {
+      payload.azure = { url: azureLink.url, title: azureLink.title || null };
     }
 
     setCreateBusy(true);
