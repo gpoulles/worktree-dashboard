@@ -45,6 +45,16 @@
       <select id="wt-type"></select>
     </div>
     <div id="wt-template-fields"></div>
+    <div class="field">
+      <label for="wt-azure">Azure issue / PR link (optional)</label>
+      <input id="wt-azure" type="text" placeholder="Paste a copied Azure DevOps work item or PR link" autocomplete="off" />
+      <div class="wt-azure-preview" id="wt-azure-preview" style="display:none"></div>
+    </div>
+    <div class="field-hint">
+      Paste a work item or pull request copied from Azure DevOps — the linked title and URL
+      are captured, shown on the worktree card, and passed to Claude so it can fetch the status
+      (and, for a PR, check out the review branch).
+    </div>
     <div id="wt-default-fields">
       <div class="field">
         <label for="wt-name">Worktree name</label>

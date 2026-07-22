@@ -368,11 +368,13 @@ function buildWorktreeData(config) {
     const scripts = config.run ? readScripts(wt.path, config.run.scripts) : [];
     const commits = getRecentCommits(wt.path);
     const lastPrompt = readWorktreeLog(mainPath, wt.branch);
+    const azure = readWorktreeMeta(wt.path)?.azure ?? null;
     return {
       name,
       path: wt.path,
       branch: wt.branch ?? '',
       isMain,
+      azure,
       scripts,
       commits,
       lastPrompt,
@@ -457,6 +459,141 @@ function interpolate(template, vars) {
   );
 }
 
+// ── Azure DevOps links ──────────────────────────────────────────────────────────
+
+// A single path segment (org / project / repo). Allows the characters ADO permits
+// in those names plus '%' so percent-encoded segments (e.g. spaces) still pass.
+const AZURE_SEG = /^[A-Za-z0-9 ._~()%-]+$/;
+
+function safeAzureSeg(seg) {
+  if (!seg) return null;
+  let decoded = seg;
+  try { decoded = decodeURIComponent(seg); } catch {}
+  return AZURE_SEG.test(decoded) ? decoded : null;
+}
+
+// Parse a copied Azure DevOps URL into { type, id, url, org, project, repo }.
+// Only https links on dev.azure.com / *.visualstudio.com are accepted; anything
+// else returns null so the link is dropped (the worktree is still created).
+//   PR:        dev.azure.com/{org}/{project}/_git/{repo}/pullrequest/{id}
+//   Work item: dev.azure.com/{org}/{project}/_workitems/edit/{id}
+// The visualstudio.com host carries {org} as its subdomain and omits it from the path.
+function parseAzureLink(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl)); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const host = u.hostname.toLowerCase();
+  const isDevAzure = host === 'dev.azure.com';
+  const isVsts = host.endsWith('.visualstudio.com');
+  if (!isDevAzure && !isVsts) return null;
+
+  const segs = u.pathname.split('/').filter(Boolean);
+  const org = isDevAzure ? segs[0] : host.split('.')[0];
+  const rest = isDevAzure ? segs.slice(1) : segs;
+
+  const base = { url: u.toString(), org: safeAzureSeg(org), project: null, repo: null };
+
+  const prIdx = rest.indexOf('pullrequest');
+  if (prIdx !== -1 && /^\d+$/.test(rest[prIdx + 1] || '')) {
+    const gitIdx = rest.indexOf('_git');
+    return {
+      ...base,
+      type: 'pullrequest',
+      id: rest[prIdx + 1],
+      project: safeAzureSeg(rest[0]),
+      repo: gitIdx !== -1 ? safeAzureSeg(rest[gitIdx + 1]) : null,
+    };
+  }
+
+  const wiIdx = rest.indexOf('_workitems');
+  if (wiIdx !== -1 && /^\d+$/.test(rest[wiIdx + 2] || '')) {
+    return { ...base, type: 'workitem', id: rest[wiIdx + 2], project: safeAzureSeg(rest[0]) };
+  }
+
+  return { ...base, type: 'link', id: null };
+}
+
+function sanitizeAzureTitle(title) {
+  if (typeof title !== 'string') return null;
+  const clean = title.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return clean || null;
+}
+
+function defaultAzureTitle(parsed) {
+  if (parsed.type === 'pullrequest') return `PR #${parsed.id}`;
+  if (parsed.type === 'workitem') return `Work item #${parsed.id}`;
+  return 'Azure link';
+}
+
+// Turn a validated Azure link into a task the worktree's Claude agent can act on:
+// for a PR it resolves + checks out the review branch; for a work item it frames
+// the implementation. Both include the `az` command to fetch current status. The
+// generated text lands in CLAUDE_TASK.md — it is read by the agent, never run by
+// the dashboard.
+function generateAzurePrompt(azure) {
+  const orgUrl = azure.org ? `https://dev.azure.com/${azure.org}` : '<your-org-url>';
+  const projectArg = azure.project ? ` --project "${azure.project}"` : '';
+
+  if (azure.type === 'pullrequest') {
+    const repoArg = azure.repo ? ` --repository "${azure.repo}"` : '';
+    return [
+      `You are reviewing Azure DevOps pull request #${azure.id}: ${azure.title}`,
+      `Link: ${azure.url}`,
+      '',
+      'First, check out the PR\'s source branch into this worktree:',
+      '```bash',
+      `az repos pr show --id ${azure.id} --organization ${orgUrl} --query sourceRefName -o tsv`,
+      '#   → prints refs/heads/<branch>; strip the refs/heads/ prefix, then:',
+      'git fetch origin <branch>',
+      'git checkout <branch>',
+      '```',
+      '',
+      'To check the PR\'s current status and details at any time:',
+      '```bash',
+      `az repos pr show --id ${azure.id} --organization ${orgUrl} -o table`,
+      '```',
+      '',
+      'Then review the changes for correctness, security, and style, and summarize',
+      'anything the author needs to address.',
+    ].join('\n');
+  }
+
+  if (azure.type === 'workitem') {
+    return [
+      `You are working on Azure DevOps work item #${azure.id}: ${azure.title}`,
+      `Link: ${azure.url}`,
+      '',
+      'To read the work item and check its current status at any time:',
+      '```bash',
+      `az boards work-item show --id ${azure.id} --organization ${orgUrl}${projectArg} -o table`,
+      '```',
+      '',
+      'Implement the work described in the item.',
+    ].join('\n');
+  }
+
+  return [
+    `This worktree is associated with an Azure DevOps link: ${azure.title}`,
+    `Link: ${azure.url}`,
+  ].join('\n');
+}
+
+// Per-worktree metadata (currently just the attached Azure link) is written into
+// the worktree itself, alongside CLAUDE_TASK.md, so it is removed with the worktree
+// and needs no central registry.
+function writeWorktreeMeta(worktreePath, meta) {
+  fs.writeFileSync(path.join(worktreePath, '.worktree-meta.json'), JSON.stringify(meta, null, 2) + '\n');
+}
+
+function readWorktreeMeta(worktreePath) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(worktreePath, '.worktree-meta.json'), 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 // Write the predefined prompt + a folder-open task that auto-launches Claude.
 function writeTemplateFiles(worktreePath, prompt) {
   fs.writeFileSync(path.join(worktreePath, 'CLAUDE_TASK.md'), prompt + '\n');
@@ -480,8 +617,26 @@ function writeTemplateFiles(worktreePath, prompt) {
 }
 
 function handleCreateWorktree(req, res, config) {
-  readBody(req).then(({ name, branch, template, vars, remote }) => {
+  readBody(req).then(({ name, branch, template, vars, remote, azure: azureInput }) => {
     let prompt = null;
+
+    // An optional Azure DevOps link, attached to any worktree for display + status
+    // fetching. Re-parsed and re-validated server-side; an invalid link is dropped.
+    let azure = null;
+    if (azureInput && azureInput.url) {
+      const parsed = parseAzureLink(azureInput.url);
+      if (parsed) {
+        azure = {
+          type: parsed.type,
+          id: parsed.id,
+          url: parsed.url,
+          title: sanitizeAzureTitle(azureInput.title) || defaultAzureTitle(parsed),
+          org: parsed.org,
+          project: parsed.project,
+          repo: parsed.repo,
+        };
+      }
+    }
 
     if (template) {
       const def = (config.templates || []).find((t) => t.id === template);
@@ -518,12 +673,18 @@ function handleCreateWorktree(req, res, config) {
     execFile('bash', args, { cwd: config.cwd }, (err, stdout, stderr) => {
       if (err) return json(res, { error: stderr.trim() || err.message }, 500);
       const worktreePath = path.join(worktreesPath, name);
-      if (prompt) {
-        try {
-          writeTemplateFiles(worktreePath, prompt);
-        } catch (e) {
-          return json(res, { error: `worktree created but setup failed: ${e.message}` }, 500);
+      try {
+        // A template prompt and an Azure link can coexist: keep the template's
+        // prompt and append the Azure context section beneath it.
+        let finalPrompt = prompt;
+        if (azure) {
+          const azSection = generateAzurePrompt(azure);
+          finalPrompt = finalPrompt ? `${finalPrompt}\n\n${azSection}` : azSection;
         }
+        if (finalPrompt) writeTemplateFiles(worktreePath, finalPrompt);
+        if (azure) writeWorktreeMeta(worktreePath, { azure });
+      } catch (e) {
+        return json(res, { error: `worktree created but setup failed: ${e.message}` }, 500);
       }
       json(res, { ok: true, path: worktreePath });
     });

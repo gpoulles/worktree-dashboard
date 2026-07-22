@@ -264,6 +264,33 @@ body {
   white-space: nowrap;
 }
 
+.azure-pill {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  padding: 2px 8px;
+  background: rgba(56, 139, 253, .1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--accent);
+  text-decoration: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.azure-pill:hover { border-color: var(--accent); text-decoration: underline; }
+
+.wt-azure-preview {
+  font-size: 12px;
+  color: var(--accent);
+  word-break: break-word;
+}
+
+.wt-azure-preview.azure-preview-warn { color: var(--muted); }
+
 .last-prompt {
   display: flex;
   flex-direction: column;

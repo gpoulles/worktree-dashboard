@@ -97,6 +97,35 @@ branch name (e.g. `review/12345`). The dashboard runs `git fetch origin <branch>
 checks it out into the new worktree, tracking the remote branch, rather than branching
 from your current `HEAD`.
 
+## Attaching an Azure DevOps issue or PR
+
+The "New worktree" dialog has an optional **Azure issue / PR link** field. Paste a work
+item or pull request you copied from Azure DevOps (or from Teams, where it shows as linked
+text) and the dashboard captures **both the linked title and the URL** from the rich
+clipboard — a plain URL works too. It auto-detects whether the link is a work item or a
+pull request, fills in a suggested worktree name (`wi-<id>` / `pr-<id>`), and shows a
+preview.
+
+The link is always optional and doesn't change how the branch is created. On create the
+dashboard writes the link into the worktree's `.worktree-meta.json`, shows it as a
+clickable pill on the worktree card so you can tell your worktrees apart, and seeds
+`CLAUDE_TASK.md` so the worktree's Claude agent can **fetch the status on demand** (and,
+for a PR, resolve and check out the review branch itself).
+
+The different cases:
+
+| You paste… | Branch | What Claude gets in `CLAUDE_TASK.md` |
+|------------|--------|--------------------------------------|
+| _nothing_ | New branch from `HEAD` (default) | — |
+| a **work item** (`…/_workitems/edit/{id}`) | New branch from `HEAD` (the item has no branch yet) | the link + an `az boards work-item show --id {id}` status command, plus the task framing |
+| a **pull request** (`…/pullrequest/{id}`) | New branch from `HEAD`; Claude resolves the real branch | steps to resolve the source branch (`az repos pr show --id {id} --query sourceRefName`), fetch & check it out, the status command, and review framing |
+| a work item / PR **and** you tick _"Check out an existing branch from origin"_ (or use a template) | the existing origin branch you name | the same Azure context, appended below the template prompt |
+
+Status fetching and PR branch resolution are delegated to the Claude agent, so they use
+the **`az` CLI logged in inside the worktree** — the dashboard itself needs no Azure
+credentials. Only `https` links on `dev.azure.com` / `*.visualstudio.com` are accepted;
+anything else is ignored and the worktree is still created.
+
 ## Worktree templates
 
 Templates let you turn a repetitive setup into a one-click flow: pick a **Type** in the
