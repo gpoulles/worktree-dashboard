@@ -528,7 +528,7 @@ function defaultAzureTitle(parsed) {
 // Turn a validated Azure link into a task the worktree's Claude agent can act on:
 // for a PR it resolves + checks out the review branch; for a work item it frames
 // the implementation. The instructions are deliberately mechanism-agnostic — they
-// state the goal and let the project's own Azure DevOps skill / tooling do the
+// state the goal and point the agent at its Azure DevOps Claude skill to do the
 // fetching (which is where auth, e.g. a PAT, lives). The text lands in
 // CLAUDE_TASK.md; it is read by the agent, never run by the dashboard.
 function generateAzurePrompt(azure) {
@@ -544,8 +544,8 @@ function generateAzurePrompt(azure) {
       `You are reviewing Azure DevOps pull request #${azure.id}: ${azure.title}`,
       `Link: ${azure.url}${coordLine}`,
       '',
-      'Use the project\'s Azure DevOps skill / tooling to fetch this pull request',
-      'and find its source branch, then check that branch out into this worktree:',
+      'Use your Azure DevOps skill to fetch this pull request and find its source',
+      'branch, then check that branch out into this worktree:',
       '```bash',
       'git fetch origin <source-branch>',
       'git checkout <source-branch>',
@@ -562,8 +562,8 @@ function generateAzurePrompt(azure) {
       `You are working on Azure DevOps work item #${azure.id}: ${azure.title}`,
       `Link: ${azure.url}${coordLine}`,
       '',
-      'Use the project\'s Azure DevOps skill / tooling to fetch the work item\'s',
-      'current details and status, then implement the work described in it.',
+      'Use your Azure DevOps skill to fetch the work item\'s current details and',
+      'status, then implement the work described in it.',
     ].join('\n');
   }
 

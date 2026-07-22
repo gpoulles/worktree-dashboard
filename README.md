@@ -122,11 +122,12 @@ The different cases:
 | a work item / PR **and** you tick _"Check out an existing branch from origin"_ (or use a template) | the existing origin branch you name | the same Azure context, appended below the template prompt |
 
 The generated task is **mechanism-agnostic**: it tells Claude to fetch the status (and,
-for a PR, resolve the branch) using **your project's own Azure DevOps skill / tooling** —
-whatever already knows how to talk to Azure (for example a skill that reads a PAT from
-`~/.secrets`). The dashboard itself holds no Azure credentials and makes no Azure calls.
-Only `https` links on `dev.azure.com` / `*.visualstudio.com` are accepted; anything else
-is ignored and the worktree is still created.
+for a PR, resolve the branch) using **your Azure DevOps Claude skill** — a
+[skill](https://docs.anthropic.com/en/docs/claude-code/skills) in your project that knows
+how to talk to Azure (for example one that reads a PAT from `~/.secrets`). The dashboard
+itself holds no Azure credentials and makes no Azure calls. Only `https` links on
+`dev.azure.com` / `*.visualstudio.com` are accepted; anything else is ignored and the
+worktree is still created.
 
 ## Worktree templates
 
