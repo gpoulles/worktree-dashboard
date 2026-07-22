@@ -117,14 +117,16 @@ The different cases:
 | You paste… | Branch | What Claude gets in `CLAUDE_TASK.md` |
 |------------|--------|--------------------------------------|
 | _nothing_ | New branch from `HEAD` (default) | — |
-| a **work item** (`…/_workitems/edit/{id}`) | New branch from `HEAD` (the item has no branch yet) | the link + an `az boards work-item show --id {id}` status command, plus the task framing |
-| a **pull request** (`…/pullrequest/{id}`) | New branch from `HEAD`; Claude resolves the real branch | steps to resolve the source branch (`az repos pr show --id {id} --query sourceRefName`), fetch & check it out, the status command, and review framing |
+| a **work item** (`…/_workitems/edit/{id}`) | New branch from `HEAD` (the item has no branch yet) | the link + org/project coordinates, and an instruction to fetch the item's status and implement it |
+| a **pull request** (`…/pullrequest/{id}`) | New branch from `HEAD`; Claude resolves the real branch | the link + coordinates, and steps to fetch the PR, resolve its source branch, check it out, and review it |
 | a work item / PR **and** you tick _"Check out an existing branch from origin"_ (or use a template) | the existing origin branch you name | the same Azure context, appended below the template prompt |
 
-Status fetching and PR branch resolution are delegated to the Claude agent, so they use
-the **`az` CLI logged in inside the worktree** — the dashboard itself needs no Azure
-credentials. Only `https` links on `dev.azure.com` / `*.visualstudio.com` are accepted;
-anything else is ignored and the worktree is still created.
+The generated task is **mechanism-agnostic**: it tells Claude to fetch the status (and,
+for a PR, resolve the branch) using **your project's own Azure DevOps skill / tooling** —
+whatever already knows how to talk to Azure (for example a skill that reads a PAT from
+`~/.secrets`). The dashboard itself holds no Azure credentials and makes no Azure calls.
+Only `https` links on `dev.azure.com` / `*.visualstudio.com` are accepted; anything else
+is ignored and the worktree is still created.
 
 ## Worktree templates
 

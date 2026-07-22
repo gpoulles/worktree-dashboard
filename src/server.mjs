@@ -527,54 +527,49 @@ function defaultAzureTitle(parsed) {
 
 // Turn a validated Azure link into a task the worktree's Claude agent can act on:
 // for a PR it resolves + checks out the review branch; for a work item it frames
-// the implementation. Both include the `az` command to fetch current status. The
-// generated text lands in CLAUDE_TASK.md — it is read by the agent, never run by
-// the dashboard.
+// the implementation. The instructions are deliberately mechanism-agnostic — they
+// state the goal and let the project's own Azure DevOps skill / tooling do the
+// fetching (which is where auth, e.g. a PAT, lives). The text lands in
+// CLAUDE_TASK.md; it is read by the agent, never run by the dashboard.
 function generateAzurePrompt(azure) {
-  const orgUrl = azure.org ? `https://dev.azure.com/${azure.org}` : '<your-org-url>';
-  const projectArg = azure.project ? ` --project "${azure.project}"` : '';
+  const coords = [
+    azure.org ? `organization ${azure.org}` : null,
+    azure.project ? `project ${azure.project}` : null,
+    azure.repo ? `repo ${azure.repo}` : null,
+  ].filter(Boolean).join(', ');
+  const coordLine = coords ? ` (${coords})` : '';
 
   if (azure.type === 'pullrequest') {
-    const repoArg = azure.repo ? ` --repository "${azure.repo}"` : '';
     return [
       `You are reviewing Azure DevOps pull request #${azure.id}: ${azure.title}`,
-      `Link: ${azure.url}`,
+      `Link: ${azure.url}${coordLine}`,
       '',
-      'First, check out the PR\'s source branch into this worktree:',
+      'Use the project\'s Azure DevOps skill / tooling to fetch this pull request',
+      'and find its source branch, then check that branch out into this worktree:',
       '```bash',
-      `az repos pr show --id ${azure.id} --organization ${orgUrl} --query sourceRefName -o tsv`,
-      '#   → prints refs/heads/<branch>; strip the refs/heads/ prefix, then:',
-      'git fetch origin <branch>',
-      'git checkout <branch>',
-      '```',
-      '',
-      'To check the PR\'s current status and details at any time:',
-      '```bash',
-      `az repos pr show --id ${azure.id} --organization ${orgUrl} -o table`,
+      'git fetch origin <source-branch>',
+      'git checkout <source-branch>',
       '```',
       '',
       'Then review the changes for correctness, security, and style, and summarize',
-      'anything the author needs to address.',
+      'anything the author needs to address. You can re-check the PR\'s status the',
+      'same way at any time.',
     ].join('\n');
   }
 
   if (azure.type === 'workitem') {
     return [
       `You are working on Azure DevOps work item #${azure.id}: ${azure.title}`,
-      `Link: ${azure.url}`,
+      `Link: ${azure.url}${coordLine}`,
       '',
-      'To read the work item and check its current status at any time:',
-      '```bash',
-      `az boards work-item show --id ${azure.id} --organization ${orgUrl}${projectArg} -o table`,
-      '```',
-      '',
-      'Implement the work described in the item.',
+      'Use the project\'s Azure DevOps skill / tooling to fetch the work item\'s',
+      'current details and status, then implement the work described in it.',
     ].join('\n');
   }
 
   return [
     `This worktree is associated with an Azure DevOps link: ${azure.title}`,
-    `Link: ${azure.url}`,
+    `Link: ${azure.url}${coordLine}`,
   ].join('\n');
 }
 
