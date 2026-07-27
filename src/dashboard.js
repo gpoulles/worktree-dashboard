@@ -466,10 +466,28 @@
       recognized: !!parsed,
     };
     renderAzurePreview();
-    if (parsed && parsed.id) {
-      const prefix = parsed.type === 'pullrequest' ? 'pr-' : parsed.type === 'workitem' ? 'wi-' : '';
-      if (prefix) autofillName(prefix + parsed.id);
+    // Prefer the pasted title (a link copied from ADO/Teams carries the PR/work
+    // item title) as the worktree name; fall back to pr-/wi-<id> when there's no
+    // usable title (e.g. a URL typed by hand).
+    if (parsed) {
+      const slug = slugifyName(azureLink.title);
+      if (slug) {
+        autofillName(slug);
+      } else if (parsed.id) {
+        const prefix = parsed.type === 'pullrequest' ? 'pr-' : parsed.type === 'workitem' ? 'wi-' : '';
+        if (prefix) autofillName(prefix + parsed.id);
+      }
     }
+  }
+
+  // Slugify a free-form title into a filesystem/git-safe worktree name.
+  function slugifyName(str) {
+    if (!str) return '';
+    return String(str)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 60)
+      .replace(/^-+|-+$/g, '');
   }
 
   // Fill the (untouched) name field and derive the branch from it, mirroring the

@@ -103,7 +103,8 @@ The "New worktree" dialog has an optional **Azure issue / PR link** field. Paste
 item or pull request you copied from Azure DevOps (or from Teams, where it shows as linked
 text) and the dashboard captures **both the linked title and the URL** from the rich
 clipboard — a plain URL works too. It auto-detects whether the link is a work item or a
-pull request, fills in a suggested worktree name (`wi-<id>` / `pr-<id>`), and shows a
+pull request, fills in a suggested worktree name from the linked title (falling back to
+`wi-<id>` / `pr-<id>` when no title is available, e.g. a URL typed by hand), and shows a
 preview.
 
 The link is always optional and doesn't change how the branch is created. On create the
