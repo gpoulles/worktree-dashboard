@@ -176,6 +176,23 @@ The dashboard reads from `~/.claude/projects/` — the JSONL session files writt
 
 Each worktree card links to VS Code so you can jump straight to the relevant file.
 
+The backend (`src/server.mjs`) is a dependency-free Node HTTP server: it shells out to `git`, reads the session files, streams live updates over SSE, and runs the per-worktree dev servers. The frontend is a small [Preact](https://preactjs.com/) app, built with [Vite](https://vite.dev/) from `web/` into `dist/`. The server serves that compiled output and injects the runtime config into it. Vite and Preact are **build-time only** — nothing is added to the server's runtime, and the published package ships the pre-built `dist/`, so `npx` users still install zero runtime dependencies and never run a build.
+
+## Development
+
+The published tool has no runtime dependencies, but building the frontend needs the dev toolchain:
+
+```bash
+npm install          # installs Vite + Preact (devDependencies only)
+npm run dev          # Vite dev server for the frontend (hot reload)
+npm run build        # compile web/ → dist/
+node bin/cli.mjs     # run the dashboard against the built dist/
+```
+
+- Frontend source lives in `web/` (`web/src/App.jsx` and `web/src/components/`); shared styles are in `web/src/dashboard.css`.
+- `dist/` is git-ignored and rebuilt on demand. `npm pack`/`npm publish` runs `vite build` automatically (via the `prepack` script), so the tarball always contains a fresh `dist/`.
+- If you run `node bin/cli.mjs` before building, the dashboard returns a message telling you to run `npm run build` first.
+
 ## Requirements
 
 - Node.js 18+

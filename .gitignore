@@ -1,4 +1,5 @@
 node_modules/
+dist/
 *.png
 !src/
 .worktree-dashboard.json

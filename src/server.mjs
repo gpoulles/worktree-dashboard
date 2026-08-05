@@ -7,6 +7,10 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// The frontend is built (by Vite) from web/ into dist/ at the package root, one
+// level up from this file. The server serves that compiled output.
+const distDir = path.join(__dirname, '..', 'dist');
+
 // ── SSE clients ────────────────────────────────────────────────────────────────
 
 const clients = new Set();
@@ -396,13 +400,13 @@ function buildWorktreeData(config) {
 // ── Route handlers ─────────────────────────────────────────────────────────────
 
 function serveHTML(res, config) {
-  const htmlPath = path.join(__dirname, 'dashboard.html');
+  const htmlPath = path.join(distDir, 'index.html');
   let html;
   try {
     html = fs.readFileSync(htmlPath, 'utf8');
   } catch {
     res.writeHead(500);
-    res.end('dashboard.html not found');
+    res.end('Dashboard build not found. Run `npm run build` to compile web/ into dist/.');
     return;
   }
   const configScript = `<script>window.__CONFIG__ = ${JSON.stringify(config)};</script>`;
@@ -411,16 +415,35 @@ function serveHTML(res, config) {
   res.end(html);
 }
 
-// Static assets are split out of dashboard.html and served from this dir. The
-// map is an explicit allowlist so request paths can't escape it.
-const STATIC_ASSETS = {
-  '/dashboard.css': 'text/css; charset=utf-8',
-  '/dashboard.js': 'text/javascript; charset=utf-8',
+// Content types for the Vite build output (hashed JS/CSS under /assets, plus any
+// public assets). Anything unknown falls back to a safe binary type.
+const CONTENT_TYPES = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
 };
 
+// Serve a file from the build output. The resolved path is confined to distDir so
+// a crafted request can't escape it.
 function serveStatic(res, pathname) {
-  const contentType = STATIC_ASSETS[pathname];
-  const filePath = path.join(__dirname, path.basename(pathname));
+  const filePath = path.join(distDir, pathname);
+  if (filePath !== distDir && !filePath.startsWith(distDir + path.sep)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
   let body;
   try {
     body = fs.readFileSync(filePath);
@@ -429,7 +452,8 @@ function serveStatic(res, pathname) {
     res.end('Not found');
     return;
   }
-  res.writeHead(200, { 'Content-Type': contentType });
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, { 'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream' });
   res.end(body);
 }
 
@@ -763,7 +787,6 @@ export function createServer(config) {
     const pathname = new URL(req.url, `http://localhost`).pathname;
 
     if (method === 'GET' && pathname === '/') return serveHTML(res, config);
-    if (method === 'GET' && STATIC_ASSETS[pathname]) return serveStatic(res, pathname);
     if (method === 'GET' && pathname === '/events') return handleSSE(req, res);
     if (method === 'GET' && pathname === '/api/worktrees') return handleGetWorktrees(req, res, config);
     if (method === 'POST' && pathname === '/api/worktree/create') return handleCreateWorktree(req, res, config);
@@ -774,6 +797,10 @@ export function createServer(config) {
     if (method === 'POST' && pathname === '/api/open') return handleOpen(req, res);
     if (method === 'POST' && pathname === '/api/open-file') return handleOpenFile(req, res);
     if (method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+
+    // Anything else that's a GET is a request for a built asset (hashed JS/CSS
+    // under /assets, favicon, …); serveStatic 404s if it isn't in dist/.
+    if (method === 'GET' && !pathname.startsWith('/api/')) return serveStatic(res, pathname);
 
     res.writeHead(404);
     res.end('Not found');

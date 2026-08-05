@@ -6,9 +6,15 @@
   "bin": {
     "worktree-dashboard": "./bin/cli.mjs"
   },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "prepack": "vite build"
+  },
   "files": [
     "bin",
     "src",
+    "dist",
     ".claude/hooks"
   ],
   "engines": {
@@ -32,5 +38,10 @@
   "homepage": "https://github.com/gpoulles/worktree-dashboard#readme",
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "preact": "^10.29.7",
+    "vite": "^8.1.5"
   }
 }
